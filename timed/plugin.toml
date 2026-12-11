@@ -1,0 +1,136 @@
+id = "jon4hz/timed"
+name = "Timed"
+version = "0.1.0"
+plugin_api = 56 # notification buttons
+author = "jon4hz"
+license = "GPL-3.0-or-later"
+icon = "clock"
+description = "Track time with a Timed server: start and stop activities, detect remote ones, get reminders."
+tags = ["bar", "panel", "productivity"]
+dependencies = ["secret-tool", "xdg-open"]
+
+[[setting]]
+key = "backend_url"
+type = "string"
+label_key = "settings.backend_url.label"
+description_key = "settings.backend_url.description"
+default = "https://timed.example.com"
+
+[[setting]]
+key = "sso_url"
+type = "string"
+label_key = "settings.sso_url.label"
+description_key = "settings.sso_url.description"
+default = "https://sso.example.com"
+
+[[setting]]
+key = "oidc_client_id"
+type = "string"
+label_key = "settings.oidc_client_id.label"
+description_key = "settings.oidc_client_id.description"
+default = ""
+
+[[setting]]
+key = "activity_check_interval"
+type = "int"
+label_key = "settings.activity_check_interval.label"
+description_key = "settings.activity_check_interval.description"
+default = 5
+min = 1
+max = 3600
+
+[[setting]]
+key = "add_new_activities"
+type = "bool"
+label_key = "settings.add_new_activities.label"
+description_key = "settings.add_new_activities.description"
+default = true
+
+[[setting]]
+key = "enable_idle_reminder"
+type = "bool"
+label_key = "settings.enable_idle_reminder.label"
+description_key = "settings.enable_idle_reminder.description"
+default = true
+
+[[setting]]
+key = "idle_reminder_interval"
+type = "int"
+label_key = "settings.idle_reminder_interval.label"
+description_key = "settings.idle_reminder_interval.description"
+default = 15
+min = 1
+max = 180
+visible_when = { key = "enable_idle_reminder", values = ["true"] }
+
+[[setting]]
+key = "enable_activity_reminder"
+type = "bool"
+label_key = "settings.enable_activity_reminder.label"
+description_key = "settings.enable_activity_reminder.description"
+default = true
+
+[[setting]]
+key = "activity_reminder_interval"
+type = "int"
+label_key = "settings.activity_reminder_interval.label"
+description_key = "settings.activity_reminder_interval.description"
+default = 60
+min = 1
+max = 180
+visible_when = { key = "enable_activity_reminder", values = ["true"] }
+
+[[setting]]
+key = "notify_start_activity"
+type = "bool"
+label_key = "settings.notify_start_activity.label"
+default = false
+
+[[setting]]
+key = "notify_stop_activity"
+type = "bool"
+label_key = "settings.notify_stop_activity.label"
+default = false
+
+[[setting]]
+key = "notify_new_activity"
+type = "bool"
+label_key = "settings.notify_new_activity.label"
+description_key = "settings.notify_new_activity.description"
+default = true
+
+[[setting]]
+key = "notify_login"
+type = "bool"
+label_key = "settings.notify_login.label"
+description_key = "settings.notify_login.description"
+default = true
+
+[[setting]]
+key = "notify_idle_snooze"
+type = "bool"
+label_key = "settings.notify_idle_snooze.label"
+default = true
+
+[[setting]]
+key = "notify_activity_snooze"
+type = "bool"
+label_key = "settings.notify_activity_snooze.label"
+default = true
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[widget]]
+id = "widget"
+entry = "widget.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+width = 420
+height = 560
+placement = "attached"
+position = "auto"
+open_near_click = true

@@ -1,0 +1,60 @@
+{
+  "settings": {
+    "backend_url": {
+      "label": "Timed backend URL",
+      "description": "The URL of the Timed backend service."
+    },
+    "sso_url": {
+      "label": "SSO URL",
+      "description": "The OIDC issuer URL, e.g. https://sso.example.com/realms/name. It must offer the device authorization grant."
+    },
+    "oidc_client_id": {
+      "label": "Client ID",
+      "description": "The client ID used for OIDC authentication."
+    },
+    "activity_check_interval": {
+      "label": "Activity check interval (minutes)",
+      "description": "How often to check the server for a running activity."
+    },
+    "add_new_activities": {
+      "label": "Add new activities",
+      "description": "Add tasks of newly detected activities to the saved tasks."
+    },
+    "enable_idle_reminder": {
+      "label": "Idle reminder",
+      "description": "Remind me when no activity is running."
+    },
+    "idle_reminder_interval": {
+      "label": "Idle reminder interval (minutes)",
+      "description": "Remind after this long without a running activity."
+    },
+    "enable_activity_reminder": {
+      "label": "Long activity reminder",
+      "description": "Remind me to stop an activity that has been running for a long time."
+    },
+    "activity_reminder_interval": {
+      "label": "Long activity reminder interval (minutes)",
+      "description": "Remind after an activity has been running this long."
+    },
+    "notify_start_activity": {
+      "label": "Notify when an activity starts"
+    },
+    "notify_stop_activity": {
+      "label": "Notify when an activity stops"
+    },
+    "notify_new_activity": {
+      "label": "Notify when a new activity is detected",
+      "description": "An activity that was started somewhere else."
+    },
+    "notify_login": {
+      "label": "Notify about login and errors",
+      "description": "Expired logins, successful logins and failed requests."
+    },
+    "notify_idle_snooze": {
+      "label": "Notify when the idle reminder is snoozed"
+    },
+    "notify_activity_snooze": {
+      "label": "Notify when the long activity reminder is snoozed"
+    }
+  }
+}
