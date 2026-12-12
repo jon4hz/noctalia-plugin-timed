@@ -13,14 +13,21 @@ local status = {}
 local tasks = {}
 local today = { status = "loading" }
 local selected = nil -- the task the next activity starts on
+local tab = "tasks" -- "tasks" | "today"
+local filter = ""
+local filterKey = 0
 local comment = ""
 local commentKey = 0
 
--- Task picker: { id, name } lists and the 0-based index selected in each.
-local customers, projects, taskOptions = {}, {}, {}
-local customerIndex, projectIndex, taskIndex = nil, nil, nil
+-- Add-task drill-down: customer -> project -> task. Each list is { id, name }
+-- entries, or nil while it loads.
+local customers, projects, taskOptions = nil, nil, nil
+local pickedCustomer, pickedProject = nil, nil
+local addFilter = ""
+local addKey = 0
+local MAX_ROWS = 50 -- keeps renders cheap with hundreds of customers
 
-local render
+local render, openAdd
 
 local function send(op, args)
   args = args or {}
@@ -40,6 +47,15 @@ local function names(list)
     out[i] = entry.name
   end
   return out
+end
+
+-- The host keeps a reused control's last `enabled` value when the prop is left
+-- out, so a button taking the place of a disabled one would stay grayed out.
+local function button(props)
+  if props.enabled == nil then
+    props.enabled = true
+  end
+  return ui.button(props)
 end
 
 local function title(text)
@@ -63,7 +79,7 @@ local function accountNotice()
   if status.login then
     return ui.row({ align = "center", gap = 8 }, {
       ui.label({ text = `Confirm the code {status.login.userCode} in your browser.`, flexGrow = 1 }),
-      ui.button({
+      button({
         text = "Open",
         controlSize = "sm",
         onClick = function()
@@ -74,7 +90,7 @@ local function accountNotice()
   elseif status.loggedIn == false then
     return ui.row({ align = "center", gap = 8 }, {
       ui.label({ text = "Not logged in", color = "error", flexGrow = 1 }),
-      ui.button({
+      button({
         text = "Login",
         glyph = "login",
         variant = "primary",
@@ -95,13 +111,31 @@ local function promptComment(task)
   show("comment")
 end
 
+-- Saved tasks matching the filter, in saved order.
+local function filteredTasks()
+  if filter == "" then
+    return tasks
+  end
+  local matches = {}
+  for _, task in ipairs(tasks) do
+    if noctalia.fuzzyScore(filter, T.taskToString(task)) then
+      table.insert(matches, task)
+    end
+  end
+  return matches
+end
+
 local function taskRows()
   if #tasks == 0 then
     return { hint("No saved tasks yet. Add some under Manage.") }
   end
+  local matches = filteredTasks()
+  if #matches == 0 then
+    return { hint("No task matches the filter") }
+  end
   local rows = {}
-  for _, task in ipairs(tasks) do
-    table.insert(rows, ui.button({
+  for _, task in ipairs(matches) do
+    table.insert(rows, button({
       key = `task-{task.taskId}`,
       text = T.taskToString(task),
       variant = "ghost",
@@ -127,7 +161,7 @@ local function todayRows()
   end
   local rows = {}
   for index, item in ipairs(today.items) do
-    table.insert(rows, ui.button({
+    table.insert(rows, button({
       key = `today-{index}`,
       text = item.label,
       variant = "ghost",
@@ -146,14 +180,11 @@ end
 local function mainView()
   local running = status.running == true
   local children = {
-    header("Timed", ui.button({
+    header("Timed", button({
       glyph = "settings",
       variant = "ghost",
       tooltip = "Manage tasks and account",
       onClick = function()
-        if #customers == 0 then
-          send("fetchCustomers")
-        end
         show("manage")
       end,
     })),
@@ -172,7 +203,7 @@ local function mainView()
     end
   end
 
-  table.insert(children, ui.button({
+  table.insert(children, button({
     text = running and "Stop Tracking" or "Start Tracking",
     glyph = running and "player-stop" or "player-play",
     variant = running and "destructive" or "primary",
@@ -186,15 +217,43 @@ local function mainView()
     end,
   }))
 
-  local lists = { title("Select Task") }
-  for _, row in ipairs(taskRows()) do
-    table.insert(lists, row)
+  local function tabButton(name, text)
+    return button({
+      text = text,
+      flexGrow = 1,
+      controlSize = "sm",
+      variant = tab == name and "secondary" or "ghost",
+      onClick = function()
+        tab = name
+        render()
+      end,
+    })
   end
-  table.insert(lists, title("Today's Activities"))
-  for _, row in ipairs(todayRows()) do
-    table.insert(lists, row)
+  local todayTitle = today.status == "ok" and `Today ({today.total})` or "Today"
+  table.insert(children, ui.row({ gap = 4 }, { tabButton("tasks", "Tasks"), tabButton("today", todayTitle) }))
+
+  if tab == "tasks" then
+    table.insert(children, ui.input({
+      key = `filter-{filterKey}`,
+      placeholder = "Filter tasks...",
+      controlSize = "sm",
+      focus = true,
+      enabled = not running,
+      onChange = function(text)
+        filter = text
+        render()
+      end,
+      -- Enter picks the first match.
+      onSubmit = function()
+        local first = filteredTasks()[1]
+        if first and not running then
+          promptComment(first)
+        end
+      end,
+    }))
   end
-  table.insert(children, ui.scroll({ flexGrow = 1, gap = 4 }, lists))
+  -- Keyed per tab so each list keeps its own scroll position.
+  table.insert(children, ui.scroll({ key = `list-{tab}`, flexGrow = 1, gap = 4 }, tab == "tasks" and taskRows() or todayRows()))
   return children
 end
 
@@ -220,13 +279,13 @@ local function commentView()
       onSubmit = submitComment,
     }),
     ui.row({ gap = 8, justify = "end" }, {
-      ui.button({
+      button({
         text = "Cancel",
         onClick = function()
           show("main")
         end,
       }),
-      ui.button({
+      button({
         text = "Start",
         variant = "primary",
         onClick = function()
@@ -247,7 +306,7 @@ local function accountRow()
   end
   return ui.row({ align = "center", gap = 8 }, {
     ui.label({ text = text, flexGrow = 1 }),
-    ui.button({
+    button({
       text = "Check",
       glyph = "refresh",
       controlSize = "sm",
@@ -256,7 +315,7 @@ local function accountRow()
         send("check")
       end,
     }),
-    ui.button({
+    button({
       text = loggedIn and "Logout" or "Login",
       glyph = loggedIn and "logout" or "login",
       controlSize = "sm",
@@ -266,48 +325,6 @@ local function accountRow()
         send(loggedIn and "logout" or "login")
       end,
     }),
-  })
-end
-
-local function picker(key, placeholder, list, index, onChange)
-  return ui.select({
-    key = key,
-    placeholder = placeholder,
-    options = names(list),
-    selectedIndex = index,
-    enabled = #list > 0,
-    onChange = function(value)
-      onChange(tonumber(value) or 0)
-    end,
-  })
-end
-
-local function selectProject(index)
-  projectIndex = index
-  taskOptions, taskIndex = {}, nil
-  send("fetchTasks", { id = projects[index + 1].id })
-  render()
-end
-
-local function selectCustomer(index)
-  customerIndex = index
-  projects, projectIndex = {}, nil
-  taskOptions, taskIndex = {}, nil
-  send("fetchProjects", { id = customers[index + 1].id })
-  render()
-end
-
-local function addSelectedTask()
-  local customer, project, task = customers[customerIndex + 1], projects[projectIndex + 1], taskOptions[taskIndex + 1]
-  send("addTask", {
-    task = {
-      customerId = customer.id,
-      customerName = customer.name,
-      projectId = project.id,
-      projectName = project.name,
-      taskId = task.id,
-      taskName = task.name,
-    },
   })
 end
 
@@ -321,9 +338,9 @@ local function savedTaskRows()
     end
     table.insert(rows, ui.row({ key = `saved-{task.taskId}`, align = "center", gap = 4 }, {
       ui.label({ text = T.taskToString(task), flexGrow = 1, maxLines = 2 }),
-      ui.button({ glyph = "chevron-up", variant = "ghost", controlSize = "sm", enabled = index > 1, onClick = move(-1) }),
-      ui.button({ glyph = "chevron-down", variant = "ghost", controlSize = "sm", enabled = index < #tasks, onClick = move(1) }),
-      ui.button({
+      button({ glyph = "chevron-up", variant = "ghost", controlSize = "sm", enabled = index > 1, onClick = move(-1) }),
+      button({ glyph = "chevron-down", variant = "ghost", controlSize = "sm", enabled = index < #tasks, onClick = move(1) }),
+      button({
         glyph = "trash",
         variant = "ghost",
         controlSize = "sm",
@@ -344,27 +361,24 @@ local function manageView()
   local body = {
     title("Account"),
     accountRow(),
-    title("Add task"),
-    picker("customers", "Customer", customers, customerIndex, selectCustomer),
-    picker("projects", "Project", projects, projectIndex, selectProject),
-    picker("tasks", "Task", taskOptions, taskIndex, function(index)
-      taskIndex = index
-      render()
-    end),
-    ui.button({
-      text = "Add task",
-      glyph = "plus",
-      variant = "primary",
-      enabled = taskIndex ~= nil,
-      onClick = addSelectedTask,
+    ui.row({ align = "center" }, {
+      ui.label({ text = "Saved tasks", fontWeight = "medium", color = "on_surface_variant", flexGrow = 1 }),
+      button({
+        text = "Add tasks",
+        glyph = "plus",
+        variant = "primary",
+        controlSize = "sm",
+        onClick = function()
+          openAdd()
+        end,
+      }),
     }),
-    title("Saved tasks"),
   }
   for _, row in ipairs(savedTaskRows()) do
     table.insert(body, row)
   end
   return {
-    header("Manage Timed", ui.button({
+    header("Manage Timed", button({
       glyph = "arrow-left",
       variant = "ghost",
       tooltip = "Back",
@@ -373,13 +387,160 @@ local function manageView()
       end,
     })),
     ui.scroll({ flexGrow = 1, gap = 8 }, body),
-    ui.button({
+    button({
       text = "Settings",
       glyph = "settings",
       onClick = function()
         noctalia.openSettings()
       end,
     }),
+  }
+end
+
+---- add view
+
+-- Moves the drill-down to a level and gives it a fresh, focused filter.
+local function addLevel(customer, project)
+  pickedCustomer, pickedProject = customer, project
+  addFilter = ""
+  addKey += 1
+  render()
+end
+
+openAdd = function()
+  view = "add"
+  if not customers then
+    send("fetchCustomers")
+  end
+  addLevel(nil, nil)
+end
+
+local function isSaved(taskId)
+  for _, task in ipairs(tasks) do
+    if tostring(task.taskId) == tostring(taskId) then
+      return true
+    end
+  end
+  return false
+end
+
+local function pick(entry)
+  if not pickedCustomer then
+    projects = nil
+    send("fetchProjects", { id = entry.id })
+    addLevel(entry, nil)
+  elseif not pickedProject then
+    taskOptions = nil
+    send("fetchTasks", { id = entry.id })
+    addLevel(pickedCustomer, entry)
+  elseif not isSaved(entry.id) then
+    send("addTask", {
+      task = {
+        customerId = pickedCustomer.id,
+        customerName = pickedCustomer.name,
+        projectId = pickedProject.id,
+        projectName = pickedProject.name,
+        taskId = entry.id,
+        taskName = entry.name,
+      },
+    })
+  end
+end
+
+local function addMatches(list)
+  local matches = {}
+  for _, entry in ipairs(list) do
+    if addFilter == "" or noctalia.fuzzyScore(addFilter, entry.name) then
+      table.insert(matches, entry)
+    end
+  end
+  return matches
+end
+
+local function addView()
+  local level = pickedProject and "task" or pickedCustomer and "project" or "customer"
+  local list = pickedProject and taskOptions or pickedCustomer and projects or customers
+  local matches = list and addMatches(list) or {}
+
+  local rows = {}
+  if not list then
+    table.insert(rows, hint("Loading..."))
+  elseif #matches == 0 then
+    table.insert(rows, hint(#list == 0 and `No {level}s found` or `No {level} matches the filter`))
+  end
+  for index, entry in ipairs(matches) do
+    if index > MAX_ROWS then
+      table.insert(rows, hint(`{#matches - MAX_ROWS} more, type to narrow down`))
+      break
+    end
+    local saved = level == "task" and isSaved(entry.id)
+    table.insert(rows, button({
+      key = `{level}-{entry.id}`,
+      text = entry.name,
+      glyph = level ~= "task" and "chevron-right" or saved and "check" or "plus",
+      variant = "ghost",
+      contentAlign = "start",
+      enabled = not saved,
+      onClick = function()
+        pick(entry)
+      end,
+    }))
+  end
+
+  -- Breadcrumb: each crumb jumps back to that level.
+  local crumbs = {
+    button({
+      text = "Customers",
+      variant = "ghost",
+      controlSize = "sm",
+      enabled = pickedCustomer ~= nil,
+      onClick = function()
+        addLevel(nil, nil)
+      end,
+    }),
+  }
+  if pickedCustomer then
+    table.insert(crumbs, button({
+      text = "> " .. pickedCustomer.name,
+      variant = "ghost",
+      controlSize = "sm",
+      enabled = pickedProject ~= nil,
+      onClick = function()
+        addLevel(pickedCustomer, nil)
+      end,
+    }))
+  end
+  if pickedProject then
+    table.insert(crumbs, ui.label({ text = "> " .. pickedProject.name, color = "on_surface_variant" }))
+  end
+
+  return {
+    header("Add Tasks", button({
+      glyph = "arrow-left",
+      variant = "ghost",
+      tooltip = "Back to saved tasks",
+      onClick = function()
+        show("manage")
+      end,
+    })),
+    ui.row({ align = "center", gap = 2 }, crumbs),
+    ui.input({
+      key = `add-{addKey}`,
+      placeholder = `Filter {level}s...`,
+      controlSize = "sm",
+      focus = true,
+      onChange = function(text)
+        addFilter = text
+        render()
+      end,
+      -- Enter picks the first match.
+      onSubmit = function()
+        if matches[1] then
+          pick(matches[1])
+        end
+      end,
+    }),
+    ui.scroll({ key = `add-list-{addKey}`, flexGrow = 1, gap = 2 }, rows),
   }
 end
 
@@ -391,6 +552,8 @@ render = function()
     children = commentView()
   elseif view == "manage" then
     children = manageView()
+  elseif view == "add" then
+    children = addView()
   else
     children = mainView()
   end
@@ -416,32 +579,22 @@ noctalia.state.watch("today", function(value)
   render()
 end)
 
--- Like GTK dropdowns in the extension's preferences, each list selects its
--- first entry when it arrives, which loads the next list.
 noctalia.state.watch("catalog.customers", function(value)
   customers = value.items
-  if #customers > 0 then
-    selectCustomer(0)
-  else
+  render()
+end)
+
+-- Late answers for a customer or project that is no longer picked are dropped.
+noctalia.state.watch("catalog.projects", function(value)
+  if pickedCustomer and sameId(value.parent, pickedCustomer.id) then
+    projects = value.items
     render()
   end
 end)
 
-noctalia.state.watch("catalog.projects", function(value)
-  if customerIndex and sameId(value.parent, customers[customerIndex + 1].id) then
-    projects = value.items
-    if #projects > 0 then
-      selectProject(0)
-    else
-      render()
-    end
-  end
-end)
-
 noctalia.state.watch("catalog.tasks", function(value)
-  if projectIndex and sameId(value.parent, projects[projectIndex + 1].id) then
+  if pickedProject and sameId(value.parent, pickedProject.id) then
     taskOptions = value.items
-    taskIndex = #taskOptions > 0 and 0 or nil
     render()
   end
 end)
@@ -450,6 +603,9 @@ function onOpen(_context)
   status = noctalia.state.get("status") or {}
   tasks = noctalia.state.get("tasks") or {}
   view = "main"
+  tab = status.running and "today" or "tasks"
+  filter = ""
+  filterKey += 1 -- a fresh, empty and focused filter on every open
   panel.setWantsSecondTicks(true)
   send("fetchToday")
   render()
