@@ -222,6 +222,8 @@ eq(countNotes("Login expired"), 1, "login expired is only announced once")
 local polls = 0
 host.route("POST", "https://sso.test/device", function(req)
   eq(string.find(req.body, "client_id=timed-client", 1, true) ~= nil, true, "device request sends the client id")
+  eq(string.find(req.body, "code_challenge=test-challenge", 1, true) ~= nil, true, "device request sends the PKCE challenge")
+  eq(string.find(req.body, "code_challenge_method=S256", 1, true) ~= nil, true, "device request uses S256")
   return 200, {
     device_code = "dev",
     user_code = "ABCD-EFGH",
@@ -236,6 +238,7 @@ host.route("POST", "https://sso.test/token", function(req)
     return 400, { error = "authorization_pending" }
   end
   eq(string.find(req.body, "device_code=dev", 1, true) ~= nil, true, "poll sends the device code")
+  eq(string.find(req.body, "code_verifier=test-verifier", 1, true) ~= nil, true, "poll sends the PKCE verifier")
   return 200, { access_token = "device", refresh_token = "r2", expires_in = 300 }
 end)
 

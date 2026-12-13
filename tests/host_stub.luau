@@ -86,7 +86,9 @@ noctalia = {
   notifyError = record(true),
   runAsync = function(cmd, cb)
     local result = { exitCode = 0, stdout = "", stderr = "" }
-    if type(cmd) == "string" then
+    if type(cmd) == "string" and string.find(cmd, "openssl", 1, true) then
+      result.stdout = "test-verifier test-challenge"
+    elseif type(cmd) == "string" then
       -- `secret-tool store < token.tmp; rm token.tmp`
       host.secret, host.files["/data/token.tmp"] = host.files["/data/token.tmp"], nil
     elseif cmd[1] == "xdg-open" then

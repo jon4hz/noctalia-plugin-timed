@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 icon = "clock"
 description = "Track time with a Timed server: start and stop activities, detect remote ones, get reminders."
 tags = ["bar", "panel", "productivity"]
-dependencies = ["secret-tool", "xdg-open"]
+dependencies = ["secret-tool", "openssl", "xdg-open"]
 
 [[setting]]
 key = "backend_url"

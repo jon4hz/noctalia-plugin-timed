@@ -16,9 +16,10 @@ the Timed GNOME Shell extension.
 ## Requirements
 
 - Noctalia with plugin API 56 or newer
-- A Timed server whose SSO offers the OAuth 2.0 device authorization grant
+- A Timed server whose SSO offers the OAuth 2.0 device authorization grant (used with PKCE)
 - `secret-tool` (libsecret) and a running Secret Service keyring
 - `xdg-open`
+- `openssl` (PKCE challenge for the login)
 
 ## Installation
 

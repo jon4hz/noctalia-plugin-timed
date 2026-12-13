@@ -9,4 +9,4 @@ description  = "Track time with a Timed server: start and stop activities, detec
 deprecated   = false
 plugin_api   = 56
 tags         = ["bar", "panel", "productivity"]
-dependencies = ["secret-tool", "xdg-open"]
+dependencies = ["secret-tool", "openssl", "xdg-open"]

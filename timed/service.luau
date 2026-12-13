@@ -18,6 +18,13 @@ local INCLUDE = "include=task%2Ctask.project%2Ctask.project.customer"
 -- Same attributes the GNOME extension stores its token under, so a login made
 -- there is picked up here and vice versa.
 local SECRET = { "token", "timed_access_token", "xdg:schema", "org.gnome.shell.extensions.timed" }
+-- Prints "<code_verifier> <S256 code_challenge>" (RFC 7636). The plugin API has
+-- no random or hash functions, so openssl does both.
+local PKCE_COMMAND = [[
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+verifier=$(openssl rand 48 | b64url)
+printf '%s %s' "$verifier" "$(printf %s "$verifier" | openssl dgst -sha256 -binary | b64url)"
+]]
 local SNOOZE_ACTIONS = {
   { id = "15", label = "Snooze 15min" },
   { id = "30", label = "Snooze 30min" },
@@ -498,8 +505,36 @@ local function loginFailed(reason)
   }, true)
 end
 
--- OAuth 2.0 device authorization grant: the browser confirms a code while the
--- service polls the token endpoint, so no local callback server is needed.
+local function requestDeviceCode(conf, verifier, challenge)
+    postForm(conf.device_authorization_endpoint, {
+      client_id = cfg("oidc_client_id"),
+      scope = "openid",
+      code_challenge = challenge,
+      code_challenge_method = "S256",
+    }, function(res, json)
+      if res.status ~= 200 or not json or not json.device_code then
+        return loginFailed(`device authorization failed (HTTP {res.status})`)
+      end
+      local interval = math.max(json.interval or 5, 5)
+      login = {
+        deviceCode = json.device_code,
+        userCode = json.user_code,
+        url = json.verification_uri_complete or json.verification_uri,
+        tokenEndpoint = conf.token_endpoint,
+        verifier = verifier,
+        interval = interval,
+        nextPoll = os.time() + interval,
+        expiresAt = os.time() + (json.expires_in or 600),
+      }
+      publish()
+      noctalia.runAsync({ "xdg-open", login.url })
+      notify("notify_login", "Login to Timed", `Confirm the code {login.userCode} in your browser.`)
+    end)
+end
+
+-- OAuth 2.0 device authorization grant with PKCE: the browser confirms a code
+-- while the service polls the token endpoint, so no local callback server is
+-- needed, and only the holder of the code verifier can redeem the login.
 local function startLogin()
   if login then
     return
@@ -512,26 +547,12 @@ local function startLogin()
     if not conf.device_authorization_endpoint then
       return loginFailed("the SSO does not offer the device authorization grant")
     end
-    postForm(conf.device_authorization_endpoint, {
-      client_id = cfg("oidc_client_id"),
-      scope = "openid",
-    }, function(res, json)
-      if res.status ~= 200 or not json or not json.device_code then
-        return loginFailed(`device authorization failed (HTTP {res.status})`)
+    noctalia.runAsync(PKCE_COMMAND, function(res)
+      local verifier, challenge = string.match(res.stdout, "^(%S+) (%S+)$")
+      if res.exitCode ~= 0 or not verifier then
+        return loginFailed(`could not create the PKCE challenge: {res.stderr}`)
       end
-      local interval = math.max(json.interval or 5, 5)
-      login = {
-        deviceCode = json.device_code,
-        userCode = json.user_code,
-        url = json.verification_uri_complete or json.verification_uri,
-        tokenEndpoint = conf.token_endpoint,
-        interval = interval,
-        nextPoll = os.time() + interval,
-        expiresAt = os.time() + (json.expires_in or 600),
-      }
-      publish()
-      noctalia.runAsync({ "xdg-open", login.url })
-      notify("notify_login", "Login to Timed", `Confirm the code {login.userCode} in your browser.`)
+      requestDeviceCode(conf, verifier, challenge)
     end)
   end)
 end
@@ -549,6 +570,7 @@ local function pollLogin(now)
   postForm(attempt.tokenEndpoint, {
     grant_type = "urn:ietf:params:oauth:grant-type:device_code",
     device_code = attempt.deviceCode,
+    code_verifier = attempt.verifier,
     client_id = cfg("oidc_client_id"),
   }, function(res, json)
     attempt.polling = false
@@ -733,8 +755,10 @@ function onIpc(event)
   end
 end
 
-if not noctalia.commandExists("secret-tool") then
-  noctalia.notifyError("Timed", "secret-tool (libsecret) is required to store the login.")
+for _, tool in ipairs({ "secret-tool", "openssl", "xdg-open" }) do
+  if not noctalia.commandExists(tool) then
+    noctalia.notifyError("Timed", `{tool} is required to log in.`)
+  end
 end
 loadTasks()
 publish()
