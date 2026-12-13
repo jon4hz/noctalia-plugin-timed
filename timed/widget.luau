@@ -14,7 +14,7 @@ local function render()
     color = "primary"
   end
   barWidget.setGlyph("clock")
-  barWidget.setText("Timed")
+  barWidget.setText(noctalia.getConfig("show_label") and "Timed" or "")
   barWidget.setColor(color)
   barWidget.setGlyphColor(color)
 

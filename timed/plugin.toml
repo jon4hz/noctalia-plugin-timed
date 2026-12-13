@@ -31,6 +31,13 @@ description_key = "settings.oidc_client_id.description"
 default = ""
 
 [[setting]]
+key = "show_label"
+type = "bool"
+label_key = "settings.show_label.label"
+description_key = "settings.show_label.description"
+default = true
+
+[[setting]]
 key = "activity_check_interval"
 type = "int"
 label_key = "settings.activity_check_interval.label"

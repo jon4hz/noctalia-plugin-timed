@@ -55,6 +55,10 @@
     },
     "notify_activity_snooze": {
       "label": "Notify when the long activity reminder is snoozed"
+    },
+    "show_label": {
+      "label": "Show label",
+      "description": "Show \"Timed\" next to the icon."
     }
   }
 }
