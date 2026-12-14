@@ -133,11 +133,15 @@ entry = "service.luau"
 id = "widget"
 entry = "widget.luau"
 
+[[shortcut]]
+id = "tile"
+entry = "tile.luau"
+
 [[panel]]
 id = "panel"
 entry = "panel.luau"
 width = 420
-height = 560
+height = 660
 placement = "attached"
 position = "auto"
 open_near_click = true

@@ -3,14 +3,16 @@
 -- to the network. It owns the tracking state, the OIDC token, the saved tasks
 -- and the reminders, and publishes plain snapshots through noctalia.state:
 --
---   status     { running, label, comment, startTs, loggedIn, login = { userCode, url } }
+--   status     { running, label, task, comment, startTs, last, loggedIn, login = { userCode, url } }
 --   tasks      saved tasks, in display order
 --   today      { status = "loading" | "ok" | "error", items, total }
+--   day        { worked, target, balance, balanceDate }   seconds; worked is finished activities only
+--   frequent   the user's most reported tasks, in the saved-task shape
 --   catalog.customers / catalog.projects / catalog.tasks   { parent, items }
 --
 -- The panel sends commands by setting the `cmd` key to { op = ..., seq = ... }.
 --
--- IPC: noctalia msg plugin jon4hz/timed:service all check|stop|login
+-- IPC: noctalia msg plugin jon4hz/timed:service all check|stop|toggle|login
 
 local T = require("./lib/timed.luau")
 
@@ -44,6 +46,10 @@ local loggedIn = nil -- nil until the first request settles
 local loginNoticeShown = false
 local login = nil -- device login in progress
 local current = nil -- { id, task, comment, date, from, startTs }
+local last = nil -- { task, comment } of the latest activity, resumed by `toggle`
+local day = {} -- { date, target, balance, balanceDate }, fetched once per date
+local worked = nil -- seconds in today's finished activities
+local todayLoaded = false
 local tasks = {}
 local checking = false
 local nextCheck = 0
@@ -66,6 +72,8 @@ local function publish()
   noctalia.state.set("status", {
     running = current ~= nil,
     label = T.taskToString(current and current.task),
+    task = current and current.task or nil,
+    last = last, -- { task, comment }: what `toggle` resumes
     comment = current and current.comment or "",
     startTs = current and current.startTs or 0,
     loggedIn = loggedIn,
@@ -98,6 +106,20 @@ local function loadTasks()
   local raw = noctalia.readFile(tasksPath())
   tasks = raw and noctalia.json.decode(raw) or {}
   noctalia.state.set("tasks", tasks)
+end
+
+local function lastPath()
+  return noctalia.pluginDataDir() .. "/last.json"
+end
+
+local function publishDay()
+  noctalia.state.set("day", { worked = worked, target = day.target, balance = day.balance, balanceDate = day.balanceDate })
+end
+
+-- Target, balance and worked time belong to one user.
+local function resetDay()
+  day, worked, todayLoaded = {}, nil, false
+  publishDay()
 end
 
 ---- notifications
@@ -311,6 +333,8 @@ local function setTracking(id, task, comment, date, from)
   snoozeActivity = os.time() + cfg("activity_reminder_interval") * 60
   lastStopped = nil
   snoozeIdle = 0
+  last = { task = task, comment = comment }
+  noctalia.writeFile(lastPath(), noctalia.json.encode(last))
   publish()
 end
 
@@ -374,6 +398,8 @@ local function splitAtMidnight(cb)
   end)
 end
 
+local fetchToday
+
 local function stop(cb)
   cb = cb or function() end
   if not current then
@@ -400,6 +426,7 @@ local function stop(cb)
         if current == c then
           stopInternal()
         end
+        fetchToday()
         cb(true)
       end)
     end)
@@ -438,6 +465,51 @@ local function start(task, comment, resumed)
   end)
 end
 
+-- Target and balance only change with the date, so they are fetched once per
+-- date; a failed request clears the date so the next activity check retries.
+-- The balance is the one at the last reported day, like the Timed frontend's
+-- "last valid timesheet", so an unfinished today does not drag it down.
+-- ponytail: a public holiday or an absence today still shows the full target;
+-- check /public-holidays and /absences if that matters.
+local function fetchDay()
+  local now = os.time()
+  local date = T.date(now)
+  if day.date == date then
+    return
+  end
+  local d = { date = date }
+  day = d
+  local function get(path, apply)
+    api("GET", path, nil, function(resp, err)
+      if day ~= d then
+        return
+      end
+      if not resp then
+        d.date = nil
+        return report(err)
+      end
+      apply(resp)
+      publishDay()
+    end)
+  end
+  withUser(function(uid, err)
+    if not uid then
+      d.date = nil
+      return report(err)
+    end
+    get(`/api/v1/employments?user={uid}&date={date}&include=location`, function(resp)
+      local weekday = tonumber(os.date("%w", now))
+      d.target = T.target(resp, weekday == 0 and 7 or weekday)
+    end)
+    get(`/api/v1/worktime-balances?user={uid}&last_reported_date=1`, function(resp)
+      local attrs = resp.data and resp.data[1] and resp.data[1].attributes
+      if attrs then
+        d.balance, d.balanceDate = T.parseDuration(attrs.balance), attrs.date
+      end
+    end)
+  end)
+end
+
 local function checkActivity()
   if checking then
     return
@@ -463,22 +535,53 @@ local function checkActivity()
       stopInternal()
     end
     splitAtMidnight(function() end)
+    fetchDay()
+    fetchToday()
   end)
 end
 
 ---- today's activities and the task catalog
 
-local function fetchToday()
-  noctalia.state.set("today", { status = "loading" })
+-- Also runs on every activity check, so "loading" only shows until the first
+-- answer instead of flashing in the open panel.
+fetchToday = function()
+  if not todayLoaded then
+    noctalia.state.set("today", { status = "loading" })
+  end
   local now = os.time()
   api("GET", `/api/v1/activities?day={T.date(now)}&{INCLUDE}`, nil, function(resp, err)
     if not resp then
+      todayLoaded = false
       noctalia.state.set("today", { status = "error" })
       return report(err)
     end
-    local items, total = T.groupToday(resp, T.parseTime(T.time(now)))
+    local items, total, finished = T.groupToday(resp, T.parseTime(T.time(now)))
+    todayLoaded = true
     noctalia.state.set("today", { status = "ok", items = items, total = T.formatDuration(total) })
+    worked = finished
+    publishDay()
   end)
+end
+
+-- The query the Timed frontend uses: the tasks reported most in the last 60 days.
+local function fetchFrequent()
+  api("GET", "/api/v1/tasks?my_most_frequent=10&include=project%2Cproject.customer", nil, function(resp, err)
+    if not resp then
+      report(err)
+    end
+    noctalia.state.set("frequent", T.tasks(resp or {}))
+  end)
+end
+
+-- Stops the running activity, or resumes the latest one.
+local function toggle()
+  if current then
+    stop()
+  elseif last then
+    start(last.task, last.comment, true)
+  else
+    noctalia.notify("Timed", "No previous activity to resume. Pick a task in the panel.")
+  end
 end
 
 local function fetchCatalog(kind, path, parent)
@@ -582,6 +685,7 @@ local function pollLogin(now)
       login = nil
       saveToken(json)
       userId = nil
+      resetDay()
       loggedIn = true
       loginNoticeShown = false
       publish()
@@ -598,6 +702,7 @@ end
 local function logout()
   login = nil
   userId = nil
+  resetDay()
   clearToken()
   loginNoticeShown = true -- logging out on purpose is not an expired login
   setLoggedIn(false)
@@ -692,6 +797,7 @@ end
 -- the service; settings are read where they are used.
 function onConfigChanged()
   userId = nil
+  day = {}
   nextCheck = 0
 end
 
@@ -710,9 +816,11 @@ local commands = {
     tokenLoaded = false -- pick up a login made outside the plugin
     checkActivity()
   end,
+  toggle = toggle,
   login = startLogin,
   logout = logout,
   fetchToday = fetchToday,
+  fetchFrequent = fetchFrequent,
   fetchCustomers = function()
     fetchCatalog("customers", "/api/v1/customers")
   end,
@@ -750,7 +858,7 @@ noctalia.state.watch("cmd", function(c)
 end)
 
 function onIpc(event)
-  if event == "check" or event == "stop" or event == "login" then
+  if event == "check" or event == "stop" or event == "toggle" or event == "login" then
     commands[event]({})
   end
 end
@@ -761,4 +869,6 @@ for _, tool in ipairs({ "secret-tool", "openssl", "xdg-open" }) do
   end
 end
 loadTasks()
+local rawLast = noctalia.readFile(lastPath())
+last = rawLast and noctalia.json.decode(rawLast) or nil
 publish()

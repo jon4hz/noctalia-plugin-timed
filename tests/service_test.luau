@@ -84,6 +84,39 @@ eq(rows[1].label, "[1h 30m] standup", "grouped label")
 eq(rows[2].label, "[active] Cust > Proj > Task", "active label falls back to the task")
 eq(total, 5400 + 1800 + 900, "total seconds")
 eq(rows[2].task.customerName, "Cust", "resume task is resolved")
+eq(select(3, T.groupToday({ data = { activity("1", "08:00:00", "09:00:00", ""), activity("2", "10:00:00", nil, "") } }, 99999)), 3600, "finished seconds leave out the running activity")
+
+eq(T.parseDuration("08:24:00"), 30240, "parseDuration")
+eq(T.parseDuration("1 02:00:00"), 93600, "parseDuration with days")
+eq(T.parseDuration("-1 23:00:00"), -3600, "parseDuration negative")
+eq(T.parseDuration(nil), nil, "parseDuration without a value")
+eq(T.formatSigned(-5400), "-1h 30m", "formatSigned")
+
+local function employment(workdays)
+  return {
+    data = { { attributes = { ["worktime-per-day"] = "08:24:00" } } },
+    included = { { type = "locations", id = "1", attributes = { workdays = workdays } } },
+  }
+end
+eq(T.target(employment("1,2,3,4,5"), 5), 30240, "target on a workday")
+eq(T.target(employment("1,2,3,4,5"), 6), 0, "no target on a day off")
+eq(T.target(employment({ 1, 2, 3 }), 3), 30240, "workdays as a list")
+eq(T.target({ data = {} }, 1), nil, "no target without an employment")
+
+local function dayText(day, running)
+  local parts = {}
+  for _, row in ipairs(T.dayRows(day, running)) do
+    table.insert(parts, `{row[1]}={row[2]}`)
+  end
+  return table.concat(parts, ";")
+end
+eq(dayText({ worked = 3600, target = 7200, balance = -1800 }, 600), "Today=1h 10m of 2h 0m;Remaining=50m;Balance=-30m", "day rows below the target")
+eq(dayText({ worked = 7200, target = 7200 }, 600), "Today=2h 10m of 2h 0m;Overtime=+10m", "day rows above the target")
+eq(dayText({ worked = 600, target = 0 }, 0), "Today=10m", "day rows without a target")
+eq(dayText({}, 0), "", "day rows before anything loaded")
+
+local frequentTasks = T.tasks({ data = { included[3] }, included = { included[1], included[2] } })
+eq(T.taskToString(frequentTasks[1]), "Cust > Proj > Task", "tasks are resolved from a /tasks response")
 
 ---- startup: refresh an expired token from the keyring, detect a remote activity
 
@@ -117,11 +150,35 @@ host.route("POST", "/api/v1/activities", function(req)
   return 201, { data = { id = tostring(100 + #posted) } }
 end)
 
+local finishedToday = { activity("70", "06:00:00", "07:30:00", "early") }
+host.route("GET", "/api/v1/activities?day=", function()
+  local data = table.clone(finishedToday)
+  table.move(active, 1, #active, #data + 1, data)
+  return 200, { data = data, included = included }
+end)
+host.route("GET", "/api/v1/employments", function()
+  return 200, employment("1,2,3,4,5,6,7")
+end)
+host.route("GET", "/api/v1/worktime-balances", function()
+  return 200, { data = { { attributes = { balance = "-1 23:00:00", date = "2026-12-11" } } } }
+end)
+host.route("GET", "/api/v1/tasks?my_most_frequent", function()
+  return 200, { data = { included[3] }, included = { included[1], included[2] } }
+end)
+
 update()
+eq(host.state.day.worked, 5400, "finished time today is published")
+eq(host.state.day.target, 30240, "daily target is published")
+eq(host.state.day.balance, -3600, "balance is published")
+eq(host.state.day.balanceDate, "2026-12-11", "balance date is published")
+eq(lastRequest("GET", "/employments").url, `https://timed.test/api/v1/employments?user=42&date={T.date(host.now)}&include=location`, "employment of today")
+eq(host.state.today.status, "ok", "today's activities are loaded with the check")
 local status = host.state.status
 eq(status.running, true, "remote activity is tracked")
 eq(status.label, "Cust > Proj > Task", "tracked label")
 eq(status.comment, "remote work", "tracked comment")
+eq(status.task.taskName, "Task", "tracked task is published")
+eq(status.last.comment, "remote work", "the activity to resume is published")
 eq(status.loggedIn, true, "logged in")
 eq(refreshes, 1, "token refreshed once")
 eq(host.secret.access_token, "fresh1", "refreshed token stored in the keyring")
@@ -133,8 +190,10 @@ eq(countNotes("New activity detected"), 1, "new activity notification")
 eq(#host.state.tasks, 1, "detected task is saved")
 eq(host.files["/data/tasks.json"][1].taskName, "Task", "saved tasks are persisted")
 
+local employmentRequest = lastRequest("GET", "/employments")
 update()
 eq(countNotes("New activity detected"), 1, "the same activity is not announced twice")
+eq(lastRequest("GET", "/employments"), employmentRequest, "target and balance are fetched once per day")
 
 ---- stop
 
@@ -207,6 +266,22 @@ onSnooze("60", "idle")
 advance(30 * 60)
 eq(countNotes("No activity running"), 1, "snoozed idle reminder stays quiet")
 
+---- toggle and frequent tasks
+
+eq(host.files["/data/last.json"].comment, "resumed", "the latest activity is persisted")
+cmd("toggle")
+eq(host.state.status.running, true, "toggle resumes the latest activity")
+eq(posted[#posted].attributes.comment, "resumed", "with its comment")
+eq(posted[#posted].relationships.task.data.id, "3", "and its task")
+patches = #patched
+onIpc("toggle")
+eq(host.state.status.running, false, "toggle stops the running activity")
+eq(#patched, patches + 1, "by ending it on the server")
+
+cmd("fetchFrequent")
+eq(host.state.frequent[1].taskName, "Task", "frequent tasks are published")
+eq(host.state.frequent[1].customerName, "Cust", "with their customer")
+
 ---- expired login and device login
 
 host.route("POST", "https://sso.test/token", function()
@@ -256,6 +331,7 @@ eq(countNotes("Login successful"), 1, "login success notification")
 cmd("logout")
 eq(host.secret, nil, "logout clears the keyring")
 eq(host.state.status.loggedIn, false, "logged out after logout")
+eq(host.state.day.target, nil, "logout forgets the target")
 advance(5 * 60)
 eq(countNotes("Login expired"), 1, "logging out on purpose is not announced as expired")
 

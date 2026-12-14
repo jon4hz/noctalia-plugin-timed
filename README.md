@@ -9,6 +9,9 @@ the Timed GNOME Shell extension.
 - Start and stop activities, with a comment
 - Detect activities started elsewhere
 - Today's activities, with resume
+- Today's worked time against your daily target, and your worktime balance
+- Your most frequently reported tasks, ready to start
+- Stop or resume with a right click on the bar widget, or from a control-center tile
 - Reminders for missing and long-running activities, with snooze
 - Saved tasks for quick selection
 - Activities running past midnight are split into one per day
@@ -34,7 +37,8 @@ For development, add the checkout as a path source instead:
 noctalia msg plugins source add timed-dev path ~/path/to/noctalia-plugin-timed
 ```
 
-Then add the **Timed** widget to a bar.
+Then add the **Timed** widget to a bar. The **Timed** tile can be added under
+Settings → Control Center shortcuts.
 
 ## Setup
 
@@ -53,6 +57,7 @@ extension uses, so the two share a login on the same machine.
 noctalia msg panel-toggle jon4hz/timed:panel
 noctalia msg plugin jon4hz/timed:service all check   # check for a running activity now
 noctalia msg plugin jon4hz/timed:service all stop    # stop the running activity
+noctalia msg plugin jon4hz/timed:service all toggle  # stop it, or resume the latest one
 noctalia msg plugin jon4hz/timed:service all login
 ```
 
@@ -62,7 +67,7 @@ The tests run the service against a stubbed host with a plain
 [Luau](https://luau.org) interpreter:
 
 ```sh
-luau tests/timed_test.luau
+tests/run.sh
 ```
 
 ## License
