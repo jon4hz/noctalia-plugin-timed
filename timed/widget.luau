@@ -11,7 +11,7 @@ local function render()
   if status.loggedIn == false then
     color = "error"
   elseif status.running then
-    color = "primary"
+    color = "tertiary"
   end
   barWidget.setGlyph("clock")
   barWidget.setText(noctalia.getConfig("show_label") and "Timed" or "")
