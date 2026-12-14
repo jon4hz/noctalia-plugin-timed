@@ -1,0 +1,6 @@
+{
+  "lint": {
+    "FunctionUnused": false,
+    "ImplicitReturn": false
+  }
+}

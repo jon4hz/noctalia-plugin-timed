@@ -9,9 +9,9 @@
 local T = require("./lib/timed.luau")
 
 local view = "main"
-local status = {}
+local status: any = {}
 local tasks = {}
-local today = { status = "loading" }
+local today: any = { status = "loading" }
 local selected = nil -- the task the next activity starts on
 local tab = "tasks" -- "tasks" | "today"
 local filter = ""
@@ -39,14 +39,6 @@ end
 local function show(name)
   view = name
   render()
-end
-
-local function names(list)
-  local out = {}
-  for i, entry in ipairs(list) do
-    out[i] = entry.name
-  end
-  return out
 end
 
 -- The host keeps a reused control's last `enabled` value when the prop is left
